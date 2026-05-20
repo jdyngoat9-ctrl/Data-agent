@@ -27,6 +27,8 @@ data/
 docs/
 tests/
 evaluation/
+!src/data_agent_baseline/evaluation/
+!src/data_agent_baseline/evaluation/*.py
 artifacts/*
 !artifacts/.gitkeep
 

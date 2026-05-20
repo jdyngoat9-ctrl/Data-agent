@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 from data_agent_baseline.benchmark.schema import PublicTask
@@ -84,4 +85,52 @@ def read_doc_preview(task: PublicTask, relative_path: str, *, max_chars: int = 4
         "path": relative_path,
         "preview": text[:max_chars],
         "truncated": len(text) > max_chars,
+    }
+
+
+def search_doc(
+    task: PublicTask,
+    relative_path: str,
+    *,
+    query: str,
+    context_chars: int = 500,
+    max_matches: int = 10,
+) -> dict[str, object]:
+    path = resolve_context_path(task, relative_path)
+    text = path.read_text(errors="replace")
+    terms = [term for term in re.split(r"\s+", query.strip()) if term]
+    if not terms:
+        raise ValueError("query must contain at least one non-space term.")
+
+    matches: list[dict[str, object]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    for term in terms:
+        for match in re.finditer(re.escape(term), text, flags=re.IGNORECASE):
+            start = max(match.start() - context_chars, 0)
+            end = min(match.end() + context_chars, len(text))
+            span = (start, end)
+            if span in seen_spans:
+                continue
+            seen_spans.add(span)
+            matches.append(
+                {
+                    "term": term,
+                    "start": start,
+                    "end": end,
+                    "snippet": text[start:end],
+                }
+            )
+            if len(matches) >= max_matches:
+                return {
+                    "path": relative_path,
+                    "query": query,
+                    "matches": matches,
+                    "truncated": True,
+                }
+
+    return {
+        "path": relative_path,
+        "query": query,
+        "matches": matches,
+        "truncated": False,
     }

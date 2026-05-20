@@ -1,0 +1,14 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+artifacts
+data
+downloads
+tmp_submission_input
+tmp_submission_output
+tmp_submission_logs
+*.tar
+*.tar.gz

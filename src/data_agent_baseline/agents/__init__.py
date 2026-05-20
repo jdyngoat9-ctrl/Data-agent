@@ -1,31 +1,32 @@
-from data_agent_baseline.agents.model import (
-    ModelAdapter,
-    ModelMessage,
-    ModelStep,
-    OpenAIModelAdapter,
-)
-from data_agent_baseline.agents.prompt import (
-    REACT_SYSTEM_PROMPT,
-    build_observation_prompt,
-    build_system_prompt,
-    build_task_prompt,
-)
-from data_agent_baseline.agents.react import ReActAgent, ReActAgentConfig, parse_model_step
-from data_agent_baseline.agents.runtime import AgentRunResult, AgentRuntimeState, StepRecord
+from __future__ import annotations
 
-__all__ = [
-    "AgentRunResult",
-    "AgentRuntimeState",
-    "ModelAdapter",
-    "ModelMessage",
-    "ModelStep",
-    "OpenAIModelAdapter",
-    "REACT_SYSTEM_PROMPT",
-    "ReActAgent",
-    "ReActAgentConfig",
-    "StepRecord",
-    "build_observation_prompt",
-    "build_system_prompt",
-    "build_task_prompt",
-    "parse_model_step",
-]
+from importlib import import_module
+from typing import Any
+
+_EXPORTS = {
+    "AgentRunResult": "data_agent_baseline.agents.runtime",
+    "AgentRuntimeState": "data_agent_baseline.agents.runtime",
+    "ModelAdapter": "data_agent_baseline.agents.model",
+    "ModelMessage": "data_agent_baseline.agents.model",
+    "ModelStep": "data_agent_baseline.agents.model",
+    "OpenAIModelAdapter": "data_agent_baseline.agents.model",
+    "REACT_SYSTEM_PROMPT": "data_agent_baseline.agents.prompt",
+    "ReActAgent": "data_agent_baseline.agents.react",
+    "ReActAgentConfig": "data_agent_baseline.agents.react",
+    "StepRecord": "data_agent_baseline.agents.runtime",
+    "build_observation_prompt": "data_agent_baseline.agents.prompt",
+    "build_system_prompt": "data_agent_baseline.agents.prompt",
+    "build_task_prompt": "data_agent_baseline.agents.prompt",
+    "parse_model_step": "data_agent_baseline.agents.react",
+}
+
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    if name not in _EXPORTS:
+        raise AttributeError(name)
+    module = import_module(_EXPORTS[name])
+    value = getattr(module, name)
+    globals()[name] = value
+    return value

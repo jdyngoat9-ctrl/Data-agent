@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,7 +27,7 @@ class AgentConfig:
     model: str = "gpt-4.1-mini"
     api_base: str = "https://api.openai.com/v1"
     api_key: str = ""
-    max_steps: int = 16
+    max_steps: int = 24
     temperature: float = 0.0
 
 
@@ -54,6 +55,16 @@ def _path_value(raw_value: str | None, default_value: Path) -> Path:
     return (PROJECT_ROOT / candidate).resolve()
 
 
+def _env_or_config(raw_value: str | None, env_names: tuple[str, ...], default_value: str) -> str:
+    if raw_value:
+        return str(raw_value)
+    for env_name in env_names:
+        env_value = os.environ.get(env_name)
+        if env_value:
+            return env_value
+    return default_value
+
+
 def load_app_config(config_path: Path) -> AppConfig:
     payload = yaml.safe_load(config_path.read_text()) or {}
     dataset_defaults = DatasetConfig()
@@ -68,9 +79,21 @@ def load_app_config(config_path: Path) -> AppConfig:
         root_path=_path_value(dataset_payload.get("root_path"), dataset_defaults.root_path),
     )
     agent_config = AgentConfig(
-        model=str(agent_payload.get("model", agent_defaults.model)),
-        api_base=str(agent_payload.get("api_base", agent_defaults.api_base)),
-        api_key=str(agent_payload.get("api_key", agent_defaults.api_key)),
+        model=_env_or_config(
+            agent_payload.get("model"),
+            ("MODEL_NAME", "DEEPSEEK_MODEL"),
+            agent_defaults.model,
+        ),
+        api_base=_env_or_config(
+            agent_payload.get("api_base"),
+            ("MODEL_API_URL", "DEEPSEEK_BASE_URL"),
+            agent_defaults.api_base,
+        ),
+        api_key=_env_or_config(
+            agent_payload.get("api_key"),
+            ("MODEL_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"),
+            agent_defaults.api_key,
+        ),
         max_steps=int(agent_payload.get("max_steps", agent_defaults.max_steps)),
         temperature=float(agent_payload.get("temperature", agent_defaults.temperature)),
     )

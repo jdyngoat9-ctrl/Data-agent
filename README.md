@@ -105,7 +105,7 @@ Config fields:
 | `dataset.root_path` | Root directory of the public demo `input/` dataset. Relative paths are resolved from the project root. |
 | `agent.model` | Model name. |
 | `agent.api_base` | OpenAI-compatible API base URL. |
-| `agent.api_key` | API key, read directly from the config file. |
+| `agent.api_key` | API key. Prefer `MODEL_API_KEY`, `DEEPSEEK_API_KEY`, or `OPENAI_API_KEY`; config fallback is supported for local-only use. |
 | `agent.max_steps` | Maximum ReAct steps per task. |
 | `agent.temperature` | Sampling temperature. |
 | `run.output_dir` | Output directory for run artifacts. |

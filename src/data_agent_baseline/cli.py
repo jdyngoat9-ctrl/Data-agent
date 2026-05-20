@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from time import perf_counter
 
@@ -16,6 +17,8 @@ from rich.table import Table
 
 from data_agent_baseline.benchmark.dataset import DABenchPublicDataset
 from data_agent_baseline.config import load_app_config
+from data_agent_baseline.evaluation.scorer import score_run, write_run_score
+from data_agent_baseline.profiling.context_profiler import profile_context
 from data_agent_baseline.run.runner import TaskRunArtifacts, create_run_output_dir, run_benchmark, run_single_task
 from data_agent_baseline.tools.filesystem import list_context_tree
 
@@ -128,6 +131,26 @@ def inspect_task(
     for entry in context_listing["entries"]:
         table.add_row(str(entry["path"]), str(entry["kind"]), str(entry["size"] or ""))
     console.print(table)
+
+
+@app.command("profile-task")
+def profile_task(
+    task_id: str,
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="YAML config path."),
+    output: Path | None = typer.Option(None, help="Optional JSON output path."),
+) -> None:
+    """Generate a compact deterministic profile for one task context."""
+    app_config = load_app_config(config)
+    dataset = DABenchPublicDataset(app_config.dataset.root_path)
+    task = dataset.get_task(task_id)
+    profile = profile_context(task)
+    rendered = json.dumps(profile, ensure_ascii=False, indent=2)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(rendered + "\n")
+        console.print(f"Profile written: {output}")
+    else:
+        console.print(rendered)
 
 
 @app.command("run-task")
@@ -255,6 +278,66 @@ def run_benchmark_command(
     console.print(f"Run output: {run_output_dir}")
     console.print(f"Tasks attempted: {len(artifacts)}")
     console.print(f"Succeeded tasks: {sum(1 for item in artifacts if item.succeeded)}")
+    summary_path = run_output_dir / "summary.json"
+    if summary_path.exists():
+        try:
+            payload = json.loads(summary_path.read_text())
+        except Exception:  # noqa: BLE001
+            payload = {}
+        diagnostics_path = payload.get("diagnostics_path")
+        if diagnostics_path:
+            console.print(f"Diagnostics: {diagnostics_path}")
+        local_score = payload.get("local_score")
+        if isinstance(local_score, dict):
+            console.print(f"Local mean score: {local_score.get('mean_score')}")
+            console.print(f"Local exact count: {local_score.get('exact_count')}/{local_score.get('task_count')}")
+
+
+@app.command("score-run")
+def score_run_command(
+    run_dir: Path = typer.Argument(..., exists=True, file_okay=False, help="Run directory to score."),
+    gold_root: Path = typer.Option(
+        DATA_DIR / "public" / "output",
+        exists=True,
+        file_okay=False,
+        help="Directory containing task_<id>/gold.csv files.",
+    ),
+    task_id: list[str] | None = typer.Option(None, help="Optional task id filter."),
+    penalty_weight: float = typer.Option(0.2, help="Extra-column penalty lambda for official-style local scoring."),
+    output_dir: Path | None = typer.Option(None, help="Directory for score_summary.json and score_tasks.csv."),
+) -> None:
+    """Score public demo predictions against local gold.csv files."""
+    run_score = score_run(
+        run_dir=run_dir,
+        gold_root=gold_root,
+        task_ids=task_id,
+        penalty_weight=penalty_weight,
+    )
+    effective_output_dir = output_dir or (run_dir / "evaluation")
+    json_path, csv_path = write_run_score(run_score, effective_output_dir)
+
+    table = Table(title="DABench Local Score")
+    table.add_column("Metric")
+    table.add_column("Value")
+    table.add_row("run_dir", str(run_dir))
+    table.add_row("task_count", str(run_score.task_count))
+    table.add_row("exact_count", str(run_score.exact_count))
+    table.add_row("missing_prediction_count", str(run_score.missing_prediction_count))
+    table.add_row("malformed_prediction_count", str(run_score.malformed_prediction_count))
+    table.add_row("mean_score", str(run_score.mean_score))
+    table.add_row("summary_json", str(json_path))
+    table.add_row("tasks_csv", str(csv_path))
+    console.print(table)
+
+    status_counts: dict[str, int] = {}
+    for task in run_score.tasks:
+        status_counts[task.status] = status_counts.get(task.status, 0) + 1
+    status_table = Table(title="Status Counts")
+    status_table.add_column("Status")
+    status_table.add_column("Count")
+    for status, count in sorted(status_counts.items()):
+        status_table.add_row(status, str(count))
+    console.print(status_table)
 
 
 def main() -> None:

@@ -105,7 +105,7 @@ run:
 | `dataset.root_path` | 公开 demo `input/` 数据集根目录。相对路径按项目根目录解析。 |
 | `agent.model` | 模型名称。 |
 | `agent.api_base` | OpenAI-compatible 接口根地址。 |
-| `agent.api_key` | API key，直接从配置文件读取。 |
+| `agent.api_key` | API key，优先读取 `MODEL_API_KEY`、`DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`；配置文件仅建议本地私用。 |
 | `agent.max_steps` | 单个任务允许的最大 ReAct 步数。 |
 | `agent.temperature` | 模型采样温度。 |
 | `run.output_dir` | 运行产物输出目录。 |

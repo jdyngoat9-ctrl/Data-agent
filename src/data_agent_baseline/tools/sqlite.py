@@ -9,6 +9,18 @@ def _connect_read_only(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(uri, uri=True)
 
 
+def _list_user_tables(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        """
+        SELECT name
+        FROM sqlite_master
+        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+        ORDER BY name
+        """
+    ).fetchall()
+    return [str(name) for (name,) in rows]
+
+
 def inspect_sqlite_schema(path: Path) -> dict[str, object]:
     with _connect_read_only(path) as conn:
         rows = conn.execute(
@@ -39,9 +51,20 @@ def execute_read_only_sql(path: Path, sql: str, *, limit: int = 200) -> dict[str
         raise ValueError("Only read-only SQL statements are allowed.")
 
     with _connect_read_only(path) as conn:
-        cursor = conn.execute(sql)
-        column_names = [item[0] for item in cursor.description or []]
-        rows = cursor.fetchmany(limit + 1)
+        try:
+            cursor = conn.execute(sql)
+            column_names = [item[0] for item in cursor.description or []]
+            rows = cursor.fetchmany(limit + 1)
+        except sqlite3.OperationalError as exc:
+            tables = _list_user_tables(conn)
+            message = str(exc)
+            if "no such table" in message.lower():
+                raise ValueError(
+                    f"{message}. Available tables: {', '.join(tables) if tables else '(none)'}"
+                ) from exc
+            raise ValueError(
+                f"{message}. Available tables: {', '.join(tables) if tables else '(none)'}"
+            ) from exc
 
     truncated = len(rows) > limit
     limited_rows = rows[:limit]

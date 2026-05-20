@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -39,21 +40,36 @@ class OpenAIModelAdapter:
         self.api_key = api_key
         self.temperature = temperature
 
+    def _completion_kwargs(self, messages: list[ModelMessage]) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
+                {"role": message.role, "content": message.content}
+                for message in messages
+            ],
+        }
+        if self.model.startswith("deepseek-v4-"):
+            kwargs["reasoning_effort"] = os.environ.get("DEEPSEEK_REASONING_EFFORT", "medium")
+            kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
+        else:
+            kwargs["temperature"] = self.temperature
+        return kwargs
+
     def complete(self, messages: list[ModelMessage]) -> str:
         if not self.api_key:
-            raise RuntimeError("Missing model API key in config.agent.api_key.")
+            raise RuntimeError(
+                "Missing model API key. Set config.agent.api_key, MODEL_API_KEY, "
+                "DEEPSEEK_API_KEY, or OPENAI_API_KEY."
+            )
 
         client = OpenAI(
             api_key=self.api_key,
             base_url=self.api_base,
+            timeout=float(os.environ.get("MODEL_REQUEST_TIMEOUT_SECONDS", "120")),
         )
 
         try:
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=[{"role": message.role, "content": message.content} for message in messages],
-                temperature=self.temperature
-            )
+            response = client.chat.completions.create(**self._completion_kwargs(messages))
         except APIError as exc:
             raise RuntimeError(f"Model request failed: {exc}") from exc
 
