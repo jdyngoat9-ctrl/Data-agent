@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
@@ -15,8 +16,11 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from data_agent_baseline.benchmark.dsbench_adapter import prepare_dsbench_dataset
+from data_agent_baseline.benchmark.experiment import experiment_run_id, normalize_harness_profile
 from data_agent_baseline.benchmark.dataset import DABenchPublicDataset
 from data_agent_baseline.config import load_app_config
+from data_agent_baseline.harness import resolve_harness_config
 from data_agent_baseline.evaluation.scorer import score_run, write_run_score
 from data_agent_baseline.profiling.context_profiler import profile_context
 from data_agent_baseline.run.runner import TaskRunArtifacts, create_run_output_dir, run_benchmark, run_single_task
@@ -291,6 +295,142 @@ def run_benchmark_command(
         if isinstance(local_score, dict):
             console.print(f"Local mean score: {local_score.get('mean_score')}")
             console.print(f"Local exact count: {local_score.get('exact_count')}/{local_score.get('task_count')}")
+
+
+@app.command("run-benchmark-profile")
+def run_benchmark_profile_command(
+    config: Path = typer.Option(..., exists=True, dir_okay=False, help="YAML config path."),
+    harness_profile: str = typer.Option(..., help="baseline|workflow|tool_use|verification|observability|full"),
+    limit: int | None = typer.Option(None, min=1, help="Maximum number of tasks to run."),
+    run_id_prefix: str | None = typer.Option(None, help="Optional run_id prefix."),
+) -> None:
+    """Run one benchmark with an explicit harness profile."""
+    app_config = load_app_config(config)
+    normalized_profile = normalize_harness_profile(harness_profile)
+    harness = resolve_harness_config(
+        profile=normalized_profile,
+        max_response_format_retries=app_config.harness.max_response_format_retries,
+        replan_error_streak=app_config.harness.replan_error_streak,
+        budget_warning_fraction=app_config.harness.budget_warning_fraction,
+    )
+    app_config = replace(
+        app_config,
+        run=replace(
+            app_config.run,
+            run_id=experiment_run_id("dabench", normalized_profile, run_id_prefix),
+        ),
+        harness=harness,
+    )
+    dataset = DABenchPublicDataset(app_config.dataset.root_path)
+    task_total = len(dataset.iter_tasks())
+    if limit is not None:
+        task_total = min(task_total, limit)
+    effective_workers = app_config.run.max_workers
+
+    progress_columns = [
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        TextColumn("[dim]|[/dim]"),
+        TextColumn("[green]ok={task.fields[ok]}[/green]"),
+        TextColumn("[red]fail={task.fields[fail]}[/red]"),
+        TextColumn("[cyan]run={task.fields[run]}[/cyan]"),
+        TextColumn("[yellow]queue={task.fields[queue]}[/yellow]"),
+        TextColumn("[dim]|[/dim]"),
+        TextColumn("{task.fields[speed]}"),
+        TextColumn("[dim]| elapsed[/dim]"),
+        TimeElapsedColumn(),
+        TextColumn("[dim]| eta[/dim]"),
+        TimeRemainingColumn(),
+        TextColumn("[dim]|[/dim]"),
+        TextColumn("{task.fields[last]}"),
+    ]
+    with Progress(*progress_columns, console=console) as progress:
+        progress_task_id = progress.add_task(
+            f"Benchmark[{normalized_profile}]",
+            total=task_total,
+            completed=0,
+            **_build_compact_progress_fields(
+                completed_count=0,
+                succeeded_count=0,
+                failed_count=0,
+                task_total=task_total,
+                max_workers=effective_workers,
+                elapsed_seconds=0.0,
+                last_artifact=None,
+            ),
+        )
+        completion_count = 0
+        succeeded_count = 0
+        failed_count = 0
+        start_time = perf_counter()
+
+        def on_task_complete(artifact) -> None:
+            nonlocal completion_count, succeeded_count, failed_count
+            completion_count += 1
+            if artifact.succeeded:
+                succeeded_count += 1
+            else:
+                failed_count += 1
+            progress.update(
+                progress_task_id,
+                completed=completion_count,
+                description=f"Benchmark[{normalized_profile}]",
+                refresh=True,
+                **_build_compact_progress_fields(
+                    completed_count=completion_count,
+                    succeeded_count=succeeded_count,
+                    failed_count=failed_count,
+                    task_total=task_total,
+                    max_workers=effective_workers,
+                    elapsed_seconds=perf_counter() - start_time,
+                    last_artifact=artifact,
+                ),
+            )
+
+        run_output_dir, artifacts = run_benchmark(
+            config=app_config,
+            limit=limit,
+            progress_callback=on_task_complete,
+        )
+        progress.update(
+            progress_task_id,
+            completed=task_total,
+            description=f"Benchmark[{normalized_profile}]",
+            refresh=True,
+            **_build_compact_progress_fields(
+                completed_count=task_total,
+                succeeded_count=succeeded_count,
+                failed_count=failed_count,
+                task_total=task_total,
+                max_workers=effective_workers,
+                elapsed_seconds=perf_counter() - start_time,
+                last_artifact=artifacts[-1] if artifacts else None,
+            ),
+        )
+    console.print(f"Harness profile: {normalized_profile}")
+    console.print(f"Run output: {run_output_dir}")
+    console.print(f"Tasks attempted: {len(artifacts)}")
+    console.print(f"Succeeded tasks: {sum(1 for item in artifacts if item.succeeded)}")
+
+
+@app.command("prepare-dsbench")
+def prepare_dsbench_command(
+    dsbench_root: Path = typer.Option(..., exists=True, file_okay=False, help="Path to cloned DSBench repo."),
+    output_root: Path = typer.Option(..., file_okay=False, help="Target directory for converted DSBench tasks."),
+    copy_context: bool = typer.Option(False, help="Copy challenge files instead of symlinking them."),
+) -> None:
+    """Convert DSBench data-analysis tasks into the local task directory format."""
+    prepared = prepare_dsbench_dataset(
+        dsbench_root=dsbench_root,
+        target_root=output_root,
+        symlink_context=not copy_context,
+    )
+    console.print(f"Prepared DSBench input: {prepared.input_root}")
+    console.print(f"Prepared DSBench gold: {prepared.output_root}")
+    console.print(f"Manifest: {prepared.manifest_path}")
+    console.print(f"Task count: {prepared.task_count}")
 
 
 @app.command("score-run")

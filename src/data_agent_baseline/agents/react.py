@@ -18,6 +18,7 @@ from data_agent_baseline.agents.prompt import (
 )
 from data_agent_baseline.agents.runtime import AgentRunResult, AgentRuntimeState, StepRecord
 from data_agent_baseline.benchmark.schema import PublicTask
+from data_agent_baseline.harness import HarnessConfig
 from data_agent_baseline.profiling.context_profiler import profile_context_light
 from data_agent_baseline.tools.registry import ToolRegistry
 
@@ -28,6 +29,7 @@ class ReActAgentConfig:
     max_response_format_retries: int = 2
     replan_error_streak: int = 2
     budget_warning_fraction: float = 0.7
+    harness: HarnessConfig = HarnessConfig()
 
 
 def _strip_json_fence(raw_response: str) -> str:
@@ -200,6 +202,8 @@ class ReActAgent:
         self.system_prompt = system_prompt or REACT_SYSTEM_PROMPT
 
     def _write_status_snapshot(self, state: AgentRuntimeState) -> None:
+        if not self.config.harness.observability_harness:
+            return
         if not state.status_path:
             return
         status_path = Path(state.status_path)
@@ -207,6 +211,8 @@ class ReActAgent:
         status_path.write_text(json.dumps(state.to_dict(), ensure_ascii=False, indent=2, default=str) + "\n")
 
     def _current_route(self, state: AgentRuntimeState) -> str | None:
+        if not self.config.harness.use_route_guards:
+            return None
         for step in reversed(state.steps):
             if step.action != "plan_analysis" or not step.ok:
                 continue
@@ -226,6 +232,8 @@ class ReActAgent:
         return None
 
     def _tool_allowed(self, state: AgentRuntimeState, action: str) -> bool:
+        if not self.config.harness.use_route_guards:
+            return True
         route = self._current_route(state)
         if route == "sqlite_query":
             return action in {
@@ -306,6 +314,8 @@ class ReActAgent:
         state.failure_origin = None
 
     def _build_runtime_diagnostics(self, state: AgentRuntimeState) -> dict[str, object]:
+        if not self.config.harness.observability_harness:
+            return {}
         action_counts = Counter(step.action for step in state.steps)
         error_type_counts = Counter(
             error_type
@@ -335,14 +345,19 @@ class ReActAgent:
         system_content = build_system_prompt(
             self.tools.describe_for_prompt(),
             system_prompt=self.system_prompt,
+            harness=self.config.harness,
         )
         messages = [ModelMessage(role="system", content=system_content)]
         if state.initial_task_prompt is None:
-            state.context_profile = profile_context_light(task)
-            state.initial_task_prompt = build_task_prompt(
-                task,
-                context_profile=state.context_profile,
-            )
+            if self.config.harness.use_context_profile:
+                state.context_profile = profile_context_light(task)
+                state.initial_task_prompt = build_task_prompt(
+                    task,
+                    context_profile=state.context_profile,
+                    harness=self.config.harness,
+                )
+            else:
+                state.initial_task_prompt = f"Question: {task.question}\nWhen you have the final table, call the `answer` tool."
         messages.append(ModelMessage(role="user", content=state.initial_task_prompt))
         for step in state.steps:
             messages.append(ModelMessage(role="assistant", content=step.raw_response))
@@ -389,7 +404,7 @@ class ReActAgent:
         messages = self._build_messages(task, state)
         remaining_steps = self.config.max_steps - step_index + 1
         warning_step = max(2, ceil(self.config.max_steps * self.config.budget_warning_fraction))
-        if step_index >= warning_step and remaining_steps > 4:
+        if self.config.harness.use_budget_guidance and step_index >= warning_step and remaining_steps > 4:
             if self._best_evidence_has_tabular_answer(state):
                 messages.append(
                     ModelMessage(
@@ -413,7 +428,7 @@ class ReActAgent:
                         ),
                     )
                 )
-        if remaining_steps <= 4:
+        if self.config.harness.use_finalization_guards and remaining_steps <= 4:
             evidence_hint = ""
             if isinstance(state.best_evidence, dict) and state.best_evidence:
                 evidence_hint = (
@@ -514,6 +529,8 @@ class ReActAgent:
         return {"validate_answer", "answer", "execute_duckdb", "execute_context_sql", "execute_table_query", "plan_analysis"}
 
     def _finalization_guard(self, state: AgentRuntimeState, model_step: ModelStep, remaining_steps: int) -> dict[str, object] | None:
+        if not self.config.harness.use_finalization_guards:
+            return None
         tabular_answer_ready = self._best_evidence_has_tabular_answer(state)
         if remaining_steps > 4 and not (tabular_answer_ready and remaining_steps <= 6):
             return None
@@ -579,6 +596,8 @@ class ReActAgent:
         return None
 
     def _convergence_repair_guard(self, state: AgentRuntimeState, model_step: ModelStep) -> dict[str, object] | None:
+        if not self.config.harness.use_convergence_guards:
+            return None
         if model_step.action not in {
             "execute_duckdb",
             "execute_table_query",
@@ -615,6 +634,8 @@ class ReActAgent:
         }
 
     def _pre_answer_gate(self, state: AgentRuntimeState) -> dict[str, object] | None:
+        if not self.config.harness.use_answer_gate:
+            return None
         actions = [step.action for step in state.steps]
         if "plan_analysis" not in actions:
             return {
@@ -677,6 +698,8 @@ class ReActAgent:
         return False
 
     def _repeated_action_warning(self, state: AgentRuntimeState, action: str) -> dict[str, object] | None:
+        if not self.config.harness.use_repeat_loop_guards:
+            return None
         if not self._repeated_action_limit_hit(state, action):
             return None
         if self._recent_repeat_warning_seen(state, action, "repeated_action_warning"):
@@ -717,6 +740,8 @@ class ReActAgent:
         return error_types
 
     def _replan_guard(self, state: AgentRuntimeState, model_step: ModelStep, remaining_steps: int) -> dict[str, object] | None:
+        if not self.config.harness.use_replan_guard:
+            return None
         if model_step.action == "plan_analysis":
             return None
         error_types = self._recent_execution_error_types(state)
@@ -759,6 +784,8 @@ class ReActAgent:
         }
 
     def _repeated_successful_result_hint(self, state: AgentRuntimeState, model_step: ModelStep) -> dict[str, object] | None:
+        if not self.config.harness.use_convergence_guards:
+            return None
         if model_step.action not in {
             "execute_duckdb",
             "execute_table_query",
@@ -793,6 +820,8 @@ class ReActAgent:
         }
 
     def _repeated_input_limit_hit(self, state: AgentRuntimeState, model_step: ModelStep) -> bool:
+        if not self.config.harness.use_repeat_loop_guards:
+            return False
         if model_step.action not in {
             "execute_python",
             "execute_pandas",
@@ -814,6 +843,8 @@ class ReActAgent:
         return recent_matches >= 2
 
     def _repeated_input_warning(self, state: AgentRuntimeState, model_step: ModelStep) -> dict[str, object] | None:
+        if not self.config.harness.use_repeat_loop_guards:
+            return None
         if not self._repeated_input_limit_hit(state, model_step):
             return None
         if self._recent_repeat_warning_seen(state, model_step.action, "repeated_same_action_input"):
@@ -831,6 +862,8 @@ class ReActAgent:
         }
 
     def _validator_stall_limit_hit(self, state: AgentRuntimeState) -> bool:
+        if not self.config.harness.use_validation_stall_guard:
+            return False
         recent = state.steps[-4:]
         if len(recent) < 3:
             return False
@@ -847,7 +880,7 @@ class ReActAgent:
             for step in state.steps[-4:]
             if step.action == "__response_format__"
         ]
-        return len(recent_format_failures) >= self.config.max_response_format_retries
+        return len(recent_format_failures) >= self.config.harness.max_response_format_retries
 
     def run(self, task: PublicTask) -> AgentRunResult:
         state = AgentRuntimeState(status_path=os.environ.get("DABENCH_STATUS_PATH"))
@@ -1028,20 +1061,23 @@ class ReActAgent:
                     )
                     break
                 if self._repeated_action_limit_hit(state, model_step.action):
-                    self._set_failure(
-                        state,
-                        failure_type="repeated_action_loop",
-                        failure_reason=(
-                            f"Agent stopped after repeated action loop on `{model_step.action}` without converging."
-                        ),
-                        phase="repeated_action_loop",
-                        failure_origin="lifecycle_orchestration",
-                    )
-                    break
+                    if not self.config.harness.use_repeat_loop_guards:
+                        pass
+                    else:
+                        self._set_failure(
+                            state,
+                            failure_type="repeated_action_loop",
+                            failure_reason=(
+                                f"Agent stopped after repeated action loop on `{model_step.action}` without converging."
+                            ),
+                            phase="repeated_action_loop",
+                            failure_origin="lifecycle_orchestration",
+                        )
+                        break
                 answer_gate = None
                 if model_step.action == "answer":
                     answer_gate = self._pre_answer_gate(state)
-                strict_answer_gate = os.environ.get("DABENCH_STRICT_ANSWER_GATE", "1") != "0"
+                strict_answer_gate = self.config.harness.use_answer_gate and os.environ.get("DABENCH_STRICT_ANSWER_GATE", "1") != "0"
                 if answer_gate is not None and strict_answer_gate:
                     state.phase = "answer_gate_blocked"
                     self._write_status_snapshot(state)
@@ -1119,8 +1155,9 @@ class ReActAgent:
                     self._write_status_snapshot(state)
                     break
                 if model_step.action == "validate_answer":
-                    self._record_candidate_answer(state, model_step.action_input)
-                    self._hydrate_best_evidence_from_candidates(state)
+                    if self.config.harness.verification_harness:
+                        self._record_candidate_answer(state, model_step.action_input)
+                        self._hydrate_best_evidence_from_candidates(state)
             except ValueError as exc:
                 observation = {
                     "ok": False,
@@ -1183,7 +1220,8 @@ class ReActAgent:
                 self._write_status_snapshot(state)
 
         if state.answer is None and state.failure_reason is None:
-            self._hydrate_best_evidence_from_candidates(state)
+            if self.config.harness.verification_harness:
+                self._hydrate_best_evidence_from_candidates(state)
             self._set_failure(
                 state,
                 failure_type="max_steps",

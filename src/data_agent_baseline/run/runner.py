@@ -19,6 +19,7 @@ from data_agent_baseline.agents.react import ReActAgent, ReActAgentConfig
 from data_agent_baseline.benchmark.dataset import DABenchPublicDataset
 from data_agent_baseline.config import AppConfig
 from data_agent_baseline.evaluation.scorer import score_run, write_run_score
+from data_agent_baseline.harness import HarnessConfig
 from data_agent_baseline.tools.registry import ToolRegistry, create_default_tool_registry
 
 
@@ -265,8 +266,14 @@ def _run_single_task_core(
 
     agent = ReActAgent(
         model=model or build_model_adapter(config),
-        tools=tools or create_default_tool_registry(),
-        config=ReActAgentConfig(max_steps=config.agent.max_steps),
+        tools=tools or create_default_tool_registry(config.harness),
+        config=ReActAgentConfig(
+            max_steps=config.agent.max_steps,
+            max_response_format_retries=config.harness.max_response_format_retries,
+            replan_error_streak=config.harness.replan_error_streak,
+            budget_warning_fraction=config.harness.budget_warning_fraction,
+            harness=config.harness,
+        ),
     )
     run_result = agent.run(task)
     payload = run_result.to_dict()
@@ -274,6 +281,13 @@ def _run_single_task_core(
     if not isinstance(diagnostics, dict):
         diagnostics = {}
     diagnostics["readiness_checks"] = readiness.checks
+    diagnostics["harness_profile"] = config.harness.profile
+    diagnostics["harness_flags"] = {
+        "workflow_harness": config.harness.workflow_harness,
+        "tool_use_harness": config.harness.tool_use_harness,
+        "verification_harness": config.harness.verification_harness,
+        "observability_harness": config.harness.observability_harness,
+    }
     payload["diagnostics"] = diagnostics
     return payload
 
@@ -576,7 +590,7 @@ def run_benchmark(
     task_artifacts: list[TaskRunArtifacts]
     if effective_workers == 1:
         shared_model = model or build_model_adapter(config)
-        shared_tools = tools or create_default_tool_registry()
+        shared_tools = tools or create_default_tool_registry(config.harness)
         task_artifacts = []
         for task_id in task_ids:
             artifact = run_single_task(
@@ -618,6 +632,13 @@ def run_benchmark(
             "task_count": len(task_artifacts),
             "succeeded_task_count": sum(1 for artifact in task_artifacts if artifact.succeeded),
             "max_workers": effective_workers,
+            "harness_profile": config.harness.profile,
+            "harness_flags": {
+                "workflow_harness": config.harness.workflow_harness,
+                "tool_use_harness": config.harness.tool_use_harness,
+                "verification_harness": config.harness.verification_harness,
+                "observability_harness": config.harness.observability_harness,
+            },
             "diagnostics_path": str(diagnostics_path),
             "local_score": local_score_summary,
             "tasks": [artifact.to_dict() for artifact in task_artifacts],
