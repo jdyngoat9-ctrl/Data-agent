@@ -7,6 +7,7 @@ from typing import Any, Callable
 from data_agent_baseline.agents.planner import validate_plan
 from data_agent_baseline.agents.verifier import validate_answer_payload
 from data_agent_baseline.benchmark.schema import AnswerTable, PublicTask
+from data_agent_baseline.harness import HarnessConfig
 from data_agent_baseline.profiling.context_profiler import profile_context
 from data_agent_baseline.tools.duckdb_exec import execute_duckdb_query
 from data_agent_baseline.tools.filesystem import (
@@ -314,13 +315,16 @@ def _answer(_: PublicTask, action_input: dict[str, Any]) -> ToolExecutionResult:
 class ToolRegistry:
     specs: dict[str, ToolSpec]
     handlers: dict[str, ToolHandler]
+    harness: HarnessConfig | None = None
 
     def describe_for_prompt(self) -> str:
         lines = []
+        active_harness = self.harness or HarnessConfig()
         for name in sorted(self.specs):
             spec = self.specs[name]
             lines.append(f"- {spec.name}: {spec.description}")
-            lines.append(f"  input_schema: {spec.input_schema}")
+            if active_harness.tool_use_harness:
+                lines.append(f"  input_schema: {spec.input_schema}")
         return "\n".join(lines)
 
     def execute(self, task: PublicTask, action: str, action_input: dict[str, Any]) -> ToolExecutionResult:
@@ -329,7 +333,8 @@ class ToolRegistry:
         return self.handlers[action](task, action_input)
 
 
-def create_default_tool_registry() -> ToolRegistry:
+def create_default_tool_registry(harness: HarnessConfig | None = None) -> ToolRegistry:
+    active_harness = harness or HarnessConfig()
     specs = {
         "answer": ToolSpec(
             name="answer",
@@ -515,4 +520,4 @@ def create_default_tool_registry() -> ToolRegistry:
         "search_doc": _search_doc,
         "validate_answer": _validate_answer,
     }
-    return ToolRegistry(specs=specs, handlers=handlers)
+    return ToolRegistry(specs=specs, handlers=handlers, harness=active_harness)

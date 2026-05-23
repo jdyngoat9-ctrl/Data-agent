@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from data_agent_baseline.harness import HarnessConfig, resolve_harness_config
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -44,6 +46,7 @@ class AppConfig:
     dataset: DatasetConfig = field(default_factory=DatasetConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     run: RunConfig = field(default_factory=RunConfig)
+    harness: HarnessConfig = field(default_factory=HarnessConfig)
 
 
 def _path_value(raw_value: str | None, default_value: Path) -> Path:
@@ -74,6 +77,7 @@ def load_app_config(config_path: Path) -> AppConfig:
     dataset_payload = payload.get("dataset", {})
     agent_payload = payload.get("agent", {})
     run_payload = payload.get("run", {})
+    harness_payload = payload.get("harness", {})
 
     dataset_config = DatasetConfig(
         root_path=_path_value(dataset_payload.get("root_path"), dataset_defaults.root_path),
@@ -109,4 +113,37 @@ def load_app_config(config_path: Path) -> AppConfig:
         max_workers=int(run_payload.get("max_workers", run_defaults.max_workers)),
         task_timeout_seconds=int(run_payload.get("task_timeout_seconds", run_defaults.task_timeout_seconds)),
     )
-    return AppConfig(dataset=dataset_config, agent=agent_config, run=run_config)
+    harness_config = resolve_harness_config(
+        profile=str(harness_payload.get("profile", "full")),
+        workflow_harness=(
+            bool(harness_payload["workflow_harness"])
+            if "workflow_harness" in harness_payload
+            else None
+        ),
+        tool_use_harness=(
+            bool(harness_payload["tool_use_harness"])
+            if "tool_use_harness" in harness_payload
+            else None
+        ),
+        verification_harness=(
+            bool(harness_payload["verification_harness"])
+            if "verification_harness" in harness_payload
+            else None
+        ),
+        observability_harness=(
+            bool(harness_payload["observability_harness"])
+            if "observability_harness" in harness_payload
+            else None
+        ),
+        max_response_format_retries=int(
+            harness_payload.get("max_response_format_retries", 2)
+        ),
+        replan_error_streak=int(harness_payload.get("replan_error_streak", 2)),
+        budget_warning_fraction=float(harness_payload.get("budget_warning_fraction", 0.7)),
+    )
+    return AppConfig(
+        dataset=dataset_config,
+        agent=agent_config,
+        run=run_config,
+        harness=harness_config,
+    )
