@@ -50,6 +50,23 @@
    uv run dabench run-benchmark --config configs/react_baseline.example.yaml
    ```
 
+## 图形演示 Demo
+
+本仓库额外提供一个本地浏览器演示界面，用于导入 public/input 或单个 `task_<id>` 目录、解析任务数据、执行 baseline agent，并展示 `prediction.csv` 与 `trace.json`。
+
+```bash
+uv sync
+uv run python demo/demo_server.py --host 127.0.0.1 --port 7860
+```
+
+启动后打开：
+
+```text
+http://127.0.0.1:7860
+```
+
+详细使用说明见 [`demo/README.md`](demo/README.md)。
+
 ## 数据集
 
 公开 demo 数据集默认位于 `data/public/input/`。每个任务目录结构如下：

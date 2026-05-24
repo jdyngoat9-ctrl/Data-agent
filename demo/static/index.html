@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Data Agent Demo</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">DA</div>
+          <div>
+            <h1>Data Agent Demo</h1>
+            <p>KDD DataAgent-Bench 演示界面</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <h2>1. 导入任务数据</h2>
+          <label id="drop-zone" class="drop-zone" for="dataset-input">
+            <input id="dataset-input" type="file" webkitdirectory directory multiple />
+            <span class="drop-icon">+</span>
+            <strong>选择或拖入 public/input 目录</strong>
+            <small>也可选择单个 task_&lt;id&gt; 目录</small>
+            <small>需要包含 task.json 和 context/</small>
+          </label>
+          <div class="form-grid">
+            <button id="upload-button" class="primary-button" type="button">解析上传目录</button>
+            <button id="load-public-button" class="secondary-button" type="button">加载本地 public</button>
+          </div>
+          <p class="status-text">
+            下载入口：
+            <a href="https://drive.google.com/file/d/1c6u5WlFw4KV7CBRyXh5BvFYbKqxhBSbL/view" target="_blank" rel="noreferrer">
+              Phase 1 Demo Dataset
+            </a>
+          </p>
+          <p class="status-text">
+            解压后应放到 <code>data/public/input/task_*/...</code>
+          </p>
+          <p id="upload-status" class="status-text">等待上传</p>
+        </section>
+
+        <section class="panel">
+          <h2>2. 模型配置</h2>
+          <label>
+            <span>Model</span>
+            <input id="model" type="text" value="gpt-4.1-mini" />
+          </label>
+          <label>
+            <span>API Base</span>
+            <input id="api-base" type="text" value="https://api.openai.com/v1" />
+          </label>
+          <label>
+            <span>API Key</span>
+            <input id="api-key" type="password" placeholder="也可使用环境变量 OPENAI_API_KEY" />
+          </label>
+          <div class="form-grid">
+            <label>
+              <span>Max Steps</span>
+              <input id="max-steps" type="number" min="1" max="80" value="16" />
+            </label>
+            <label>
+              <span>Timeout</span>
+              <input id="timeout" type="number" min="30" value="600" />
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Task Workspace</p>
+            <h2 id="dataset-title">尚未导入数据集</h2>
+          </div>
+          <button id="run-button" class="run-button" type="button" disabled>执行任务</button>
+        </header>
+
+        <section class="workspace-grid">
+          <div class="task-list-wrap">
+            <div class="section-heading">
+              <h3>任务列表</h3>
+              <span id="task-count">0 tasks</span>
+            </div>
+            <div id="task-list" class="task-list empty-state">上传数据后显示任务</div>
+          </div>
+
+          <div class="details">
+            <section class="detail-section">
+              <div class="section-heading">
+                <h3>任务解析</h3>
+                <span id="route-label">-</span>
+              </div>
+              <div id="task-meta" class="meta-grid"></div>
+              <pre id="profile-output" class="code-pane">等待选择任务</pre>
+            </section>
+
+            <section class="detail-section">
+              <div class="section-heading">
+                <h3>执行结果</h3>
+                <span id="run-status">Not started</span>
+              </div>
+              <div id="result-summary" class="result-summary"></div>
+              <div class="tabs">
+                <button class="tab active" data-tab="prediction" type="button">Prediction CSV</button>
+                <button class="tab" data-tab="trace" type="button">Trace</button>
+              </div>
+              <pre id="prediction-output" class="code-pane result-pane">等待运行</pre>
+              <pre id="trace-output" class="code-pane result-pane hidden">等待运行</pre>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
